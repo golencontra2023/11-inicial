@@ -612,7 +612,8 @@ function htmlRankingGoles() {
       <td><b>${total[j.id]}</b></td></tr>`).join("");
 
   return `<table><tr><th>#</th><th class="n">Jugador</th><th>Goles</th></tr>${filas}</table>
-    <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>`;
+    <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>
+    <button type="button" id="compartirGoles" style="margin-top:6px">Compartir goleadores</button>`;
 }
 
 function htmlAsignadosGol() {
@@ -662,6 +663,11 @@ function dibujarGoleadores() {
   const y = window.scrollY;
   cont.innerHTML = htmlGoleadoresEquipo();
   window.scrollTo(0, y);
+
+  cont.onclick = e => {
+    const b = e.target.closest("#compartirGoles");
+    if (b) compartirGoleadores(b);
+  };
 
   const panel = $("#panelGol");
   if (panel) panel.ontoggle = () => { panelGolAbierto = panel.open; };
@@ -1747,10 +1753,10 @@ async function generarImagenFormacion() {
     lienzo.toBlob(b => b ? ok(b) : mal(new Error("No se pudo crear la imagen")), "image/png"));
 }
 
-function descargarImagen(blob) {
+function descargarImagen(blob, archivo = "formacion-gec.png") {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "formacion-gec.png";
+  a.download = archivo;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1774,6 +1780,109 @@ async function compartirFormacion() {
       }
     } else {
       descargarImagen(blob);                                                            // PC: se descarga el PNG
+    }
+  } catch (e) {
+    alert("No se pudo generar la imagen. Si abriste el archivo directo desde la carpeta, abrilo desde el servidor (Live Server o el sitio publicado).");
+  } finally {
+    boton.disabled = false;
+    boton.textContent = textoOriginal;
+  }
+}
+
+
+/* ---------- 12b. Compartir la tabla de goleadores como imagen ---------- */
+
+async function generarImagenGoleadores() {
+  try {
+    await Promise.all([
+      document.fonts.load("800 40px 'Barlow Condensed'"),
+      document.fonts.load("600 30px Barlow"),
+    ]);
+  } catch (e) { /* si falla, se usa una letra del sistema */ }
+  const logo = await cargarImagen("logo.png").catch(() => null);
+
+  const AZUL = "#2453a3", OSCURO = "#142f66", DORADO = "#d1a52a", CREMA = "#f5e9c4";
+  const TIT = "'Barlow Condensed', 'Arial Narrow', sans-serif";
+  const TXT = "Barlow, system-ui, sans-serif";
+
+  const { partidos, total, ranking } = datosGoleadores();
+  const golesEquipo = partidos.reduce((s, p) => s + p.goles, 0);
+  const golesAsignados = ranking.reduce((s, j) => s + total[j.id], 0);
+
+  const W = 1080, Y0 = 290, FILA = 84;
+  const H = Y0 + ranking.length * FILA + 130;
+
+  const lienzo = document.createElement("canvas");
+  lienzo.width = W; lienzo.height = H;
+  const g = lienzo.getContext("2d");
+
+  // Fondo
+  const fondo = g.createLinearGradient(0, 0, W, H);
+  fondo.addColorStop(0, AZUL); fondo.addColorStop(1, OSCURO);
+  g.fillStyle = fondo; g.fillRect(0, 0, W, H);
+
+  // Encabezado: escudo + título
+  g.save();
+  g.beginPath(); g.arc(125, 125, 85, 0, Math.PI * 2); g.clip();
+  g.fillStyle = "#fff"; g.fillRect(40, 40, 170, 170);
+  if (logo) g.drawImage(logo, 40, 40, 170, 170);
+  g.restore();
+  g.beginPath(); g.arc(125, 125, 85, 0, Math.PI * 2);
+  g.lineWidth = 6; g.strokeStyle = CREMA; g.stroke();
+
+  g.textAlign = "left"; g.textBaseline = "alphabetic";
+  g.fillStyle = CREMA; g.font = `800 92px ${TIT}`;
+  g.fillText("GOLEADORES", 240, 135);
+  g.fillStyle = DORADO; g.font = `600 32px ${TXT}`;
+  g.fillText("Gol en Contra · Liga Universitaria B · Clausura 2026", 240, 185);
+  g.fillStyle = DORADO; g.fillRect(0, 238, W, 6);
+
+  // Filas
+  ranking.forEach((j, i) => {
+    const y = Y0 + i * FILA, alto = FILA - 12, medio = y + alto / 2;
+    rectRedondeado(g, 60, y, W - 120, alto, 16);
+    g.fillStyle = i === 0 ? "rgba(209,165,42,.30)" : "rgba(255,255,255,.08)";
+    g.fill();
+
+    g.textBaseline = "middle";
+    g.textAlign = "center";
+    g.fillStyle = i < 3 ? DORADO : CREMA; g.font = `800 46px ${TIT}`;
+    g.fillText(String(i + 1), 118, medio);
+
+    g.textAlign = "left";
+    g.fillStyle = "#fff"; g.font = `600 36px ${TXT}`;
+    g.fillText(`${j.n ? j.n + " · " : ""}${j.name}`, 175, medio, 640);
+
+    g.textAlign = "right";
+    g.fillStyle = CREMA; g.font = `800 54px ${TIT}`;
+    g.fillText(String(total[j.id]), W - 100, medio);
+  });
+
+  // Pie
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillStyle = DORADO; g.font = `600 30px ${TXT}`;
+  g.fillText(`Goles del equipo: ${golesEquipo} · con goleador: ${golesAsignados}`, W / 2, H - 55, W - 80);
+
+  return new Promise((ok, mal) =>
+    lienzo.toBlob(b => b ? ok(b) : mal(new Error("No se pudo crear la imagen")), "image/png"));
+}
+
+async function compartirGoleadores(boton) {
+  const textoOriginal = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = "Generando imagen…";
+  try {
+    const blob = await generarImagenGoleadores();
+    const archivo = new File([blob], "goleadores-gec.png", { type: "image/png" });
+
+    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+      try {
+        await navigator.share({ files: [archivo], title: "Goleadores Gol en Contra" });
+      } catch (e) {
+        if (e.name !== "AbortError") descargarImagen(blob, "goleadores-gec.png");
+      }
+    } else {
+      descargarImagen(blob, "goleadores-gec.png");
     }
   } catch (e) {
     alert("No se pudo generar la imagen. Si abriste el archivo directo desde la carpeta, abrilo desde el servidor (Live Server o el sitio publicado).");
