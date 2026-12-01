@@ -110,6 +110,7 @@ function completar(datos) {
   datos.H = datos.H || {};   // <-- NUEVO
   datos.D = datos.D || {};   // ajustes manuales de puntos { equipo: puntosDescontados }
   datos.M = datos.M || {};   // motivo de cada ajuste { equipo: "texto" }
+  datos.G = datos.G || {};   // goles de Gol en Contra por partido { clavePartido: { jugadorId: goles } }
   datos.X = datos.X || {};   // cruces de copa editados a mano { "plata:PS1": { a: equipo, b: equipo, elim: equipo } }
   datos.R = { ...(datos.R || {}), ...CONFIG.RESULTADOS_INICIALES };
   return datos;
@@ -545,6 +546,129 @@ function htmlPartido(m) {
 
 const golesValidos = v => Math.max(0, parseInt(v, 10) || 0);
 
+/* ---------- Goleadores de Gol en Contra ---------- */
+let partidoGol = null;   // partido seleccionado en el panel del técnico
+
+// Partidos de mi equipo con resultado cargado (fase de grupos y copas)
+function partidosMiEquipoJugados() {
+  const lista = [];
+  listaPartidos().filter(p => juegaMiEquipo(p) && estado.R[p.clave]).forEach(p => {
+    const r = estado.R[p.clave];
+    const soyLocal = p.local === CONFIG.MI_EQUIPO;
+    lista.push({
+      clave: p.clave,
+      etiqueta: `Fecha ${p.fecha} · vs ${nombre(soyLocal ? p.visitante : p.local)}`,
+      goles: soyLocal ? r[0] : r[1],
+    });
+  });
+  [["copa", "Copa de Oro", calcularCuadro()], ["plata", "Copa de Plata", calcularCuadroPlata()]].forEach(([t, n, cuadro]) =>
+    cuadro.forEach(x => {
+      if (x.ll.bye || !x.r || !x.A.equipo || !x.B.equipo) return;
+      const soyA = x.A.equipo === CONFIG.MI_EQUIPO, soyB = x.B.equipo === CONFIG.MI_EQUIPO;
+      if (!soyA && !soyB) return;
+      lista.push({
+        clave: t + ":" + x.ll.id,
+        etiqueta: `${n} · ${NOMBRE_ETAPA[x.ll.etapa]} · vs ${nombre(soyA ? x.B.equipo : x.A.equipo)}`,
+        goles: soyA ? x.r[0] : x.r[1],
+      });
+    }));
+  return lista;
+}
+
+// Jugadores con nombre cargado (se ignoran las fichas genéricas "Titular"/"Suplente")
+function jugadoresConNombre() {
+  return Object.entries(estado.P || {})
+    .filter(([, j]) => j && j.name && !["Titular", "Suplente"].includes(j.name.trim()))
+    .map(([id, j]) => ({ id, n: j.n, name: j.name }))
+    .sort((a, b) => (parseInt(a.n, 10) || 99) - (parseInt(b.n, 10) || 99));
+}
+
+function htmlGoleadoresEquipo() {
+  const partidos = partidosMiEquipoJugados();
+  const jugadores = jugadoresConNombre();
+  const nombreDe = id => jugadores.find(j => j.id === id);
+
+  const total = {};
+  Object.values(estado.G || {}).forEach(m =>
+    Object.entries(m).forEach(([id, g]) => total[id] = (total[id] || 0) + g));
+
+  const ranking = jugadores.filter(j => total[j.id] > 0)
+    .sort((a, b) => total[b.id] - total[a.id] || a.name.localeCompare(b.name));
+
+  const golesEquipo = partidos.reduce((s, p) => s + p.goles, 0);
+  const golesAsignados = ranking.reduce((s, j) => s + total[j.id], 0);
+
+  const filas = ranking.map((j, i) => `<tr>
+      <td>${i + 1}</td>
+      <td class="n">${j.n ? escaparHTML(j.n) + " · " : ""}${escaparHTML(j.name)}</td>
+      <td><b>${total[j.id]}</b></td></tr>`).join("");
+
+  const tabla = ranking.length
+    ? `<table><tr><th>#</th><th class="n">Jugador</th><th>Goles</th></tr>${filas}</table>
+       <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>`
+    : `<p class="ayuda">Todavía no hay goleadores cargados.</p>`;
+
+  // Panel del técnico: asignar los goles de cada partido
+  let editor = "";
+  if (esTecnico) {
+    if (!partidos.some(p => p.clave === partidoGol)) partidoGol = partidos.length ? partidos[partidos.length - 1].clave : null;
+    if (!partidos.length) {
+      editor = `<p class="ayuda">Cuando cargues resultados de partidos de Gol en Contra vas a poder asignar acá quién hizo cada gol.</p>`;
+    } else {
+      const sel = partidos.find(p => p.clave === partidoGol);
+      const cargados = (estado.G && estado.G[partidoGol]) || {};
+      const asignados = Object.entries(cargados).filter(([id]) => nombreDe(id)).reduce((s, [, g]) => s + g, 0);
+      editor = `<details ${ranking.length ? "" : "open"} style="margin-top:10px">
+        <summary>Cargar goles por partido</summary>
+        <label style="display:grid;gap:2px;margin:8px 0">Partido
+          <select id="selGol">${partidos.map(p => `<option value="${p.clave}" ${p.clave === partidoGol ? "selected" : ""}>${escaparHTML(p.etiqueta)} (${p.goles} gol${p.goles === 1 ? "" : "es"})</option>`).join("")}</select>
+        </label>
+        ${jugadores.map(j => `<div class="bar" style="margin:4px 0;gap:8px">
+            <span style="flex:1">${j.n ? escaparHTML(j.n) + " · " : ""}${escaparHTML(j.name)}</span>
+            <input type="number" min="0" inputmode="numeric" data-gj="${j.id}" value="${cargados[j.id] || ""}" placeholder="0" style="width:64px" aria-label="Goles de ${escaparHTML(j.name)}">
+          </div>`).join("") || '<p class="ayuda">Cargá primero los nombres de los jugadores en el tablero.</p>'}
+        <p class="ayuda" ${asignados > sel.goles ? 'style="color:#c0392b"' : ""}>Goles asignados: ${asignados} de ${sel.goles}.</p>
+      </details>`;
+    }
+  }
+
+  return `<div class="card tabla"><h2>Goleadores · Gol en Contra</h2>${tabla}${editor}</div>`;
+}
+
+// Goles por equipo (fase de grupos + copas), de mayor a menor
+function htmlGoleadores() {
+  const filas = {};
+  [0, 1].forEach(z => calcularTabla(z).forEach(f => {
+    filas[f.equipo] = { equipo: f.equipo, pj: f.pj, gf: f.gf, gc: f.gc };
+  }));
+
+  // Partidos de copa (Oro y Plata) con resultado cargado; los penales no cuentan como goles
+  [calcularCuadro(), calcularCuadroPlata()].forEach(cuadro => cuadro.forEach(x => {
+    if (x.ll.bye || !x.r || !x.A.equipo || !x.B.equipo) return;
+    const a = filas[x.A.equipo], b = filas[x.B.equipo];
+    if (!a || !b) return;
+    a.pj++; b.pj++;
+    a.gf += x.r[0]; a.gc += x.r[1];
+    b.gf += x.r[1]; b.gc += x.r[0];
+  }));
+
+  const lista = Object.values(filas).sort((a, b) => b.gf - a.gf || a.gc - b.gc || a.pj - b.pj);
+  const filasHtml = lista.map((f, i) => `<tr${f.equipo === CONFIG.MI_EQUIPO ? ' style="font-weight:800"' : ""}>
+      <td>${i + 1}</td><td class="n">${escaparHTML(nombre(f.equipo))}</td>
+      <td>${f.pj}</td><td><b>${f.gf}</b></td><td>${f.gc}</td>
+      <td>${f.pj ? (f.gf / f.pj).toFixed(1) : "–"}</td>
+    </tr>`).join("");
+
+  return `<div class="card tabla">
+    <h2>Goles por equipo</h2>
+    <table>
+      <tr><th>#</th><th class="n">Equipo</th><th>PJ</th><th>GF</th><th>GC</th><th>Prom.</th></tr>
+      ${filasHtml}
+    </table>
+    <p class="ayuda">GF = goles a favor, GC = goles en contra, Prom. = goles a favor por partido. Incluye fase de grupos y copas; no cuenta los penales.</p>
+  </div>`;
+}
+
 // Panel del técnico: sanciones / ajuste manual de puntos por equipo
 function htmlSanciones() {
   if (!esTecnico) return "";
@@ -581,6 +705,8 @@ function dibujarFixture() {
       <div class="card tabla"><h2>Posiciones · Zona B</h2>${htmlTabla(1)}</div>
     </div>
     <p class="ayuda">La marca dorada indica los ${CLASIFICAN} primeros de cada zona, que pasan a la Copa de Oro.</p>
+    ${htmlGoleadoresEquipo()}
+    ${htmlGoleadores()}
     ${htmlSanciones()}
     ${htmlPublicar()}
     <p>Al terminar las 7 fechas, los mejores de cada zona juegan la Copa.</p>
@@ -601,6 +727,19 @@ function dibujarFixture() {
       // (Antes se redibujaba acá y se borraba el número recién escrito.)
       return;
     }
+    guardar();
+  });
+
+  // Goleadores: elegir partido y asignar goles (solo técnico)
+  const selGol = $("#selGol");
+  if (selGol) selGol.onchange = () => { partidoGol = selGol.value; dibujarFixture(); };
+  $("#tp").querySelectorAll("input[data-gj]").forEach(campo => campo.onchange = () => {
+    if (!partidoGol) return;
+    estado.G = estado.G || {};
+    const m = estado.G[partidoGol] = estado.G[partidoGol] || {};
+    const n = parseInt(campo.value, 10);
+    if (n > 0) m[campo.dataset.gj] = n; else delete m[campo.dataset.gj];
+    if (!Object.keys(m).length) delete estado.G[partidoGol];
     guardar();
   });
 
