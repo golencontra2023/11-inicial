@@ -576,38 +576,56 @@ function partidosMiEquipoJugados() {
   return lista;
 }
 
-// Jugadores con nombre cargado (se ignoran las fichas genéricas "Titular"/"Suplente")
+// Plantel actual = titulares + suplentes (igual que la convocatoria).
+// Las fichas viejas que quedaron en estado.P sin estar en la cancha ni en el banco se ignoran.
 function jugadoresConNombre() {
-  return Object.entries(estado.P || {})
-    .filter(([, j]) => j && j.name && !["Titular", "Suplente"].includes(j.name.trim()))
-    .map(([id, j]) => ({ id, n: j.n, name: j.name }))
-    .sort((a, b) => (parseInt(a.n, 10) || 99) - (parseInt(b.n, 10) || 99));
+  return [...estado.S.map(s => s.p), ...estado.B]
+    .filter((id, i, arr) => estado.P[id] && arr.indexOf(id) === i)
+    .map(id => ({ id, n: estado.P[id].n, name: estado.P[id].name || "" }))
+    .filter(j => j.name.trim() && !["Titular", "Suplente"].includes(j.name.trim()))
+    .sort((a, b) => (parseInt(a.n, 10) || 999) - (parseInt(b.n, 10) || 999));
 }
 
-function htmlGoleadoresEquipo() {
+let panelGolAbierto = null;          // null = automático (abierto si todavía no hay goleadores)
+let saltarRedibujoGoles = false;     // evita redibujar la pestaña mientras se cargan goles
+
+function datosGoleadores() {
   const partidos = partidosMiEquipoJugados();
   const jugadores = jugadoresConNombre();
-  const nombreDe = id => jugadores.find(j => j.id === id);
-
   const total = {};
   Object.values(estado.G || {}).forEach(m =>
     Object.entries(m).forEach(([id, g]) => total[id] = (total[id] || 0) + g));
-
   const ranking = jugadores.filter(j => total[j.id] > 0)
     .sort((a, b) => total[b.id] - total[a.id] || a.name.localeCompare(b.name));
+  return { partidos, jugadores, total, ranking };
+}
+
+function htmlRankingGoles() {
+  const { partidos, total, ranking } = datosGoleadores();
+  if (!ranking.length) return `<p class="ayuda">Todavía no hay goleadores cargados.</p>`;
 
   const golesEquipo = partidos.reduce((s, p) => s + p.goles, 0);
   const golesAsignados = ranking.reduce((s, j) => s + total[j.id], 0);
-
   const filas = ranking.map((j, i) => `<tr>
       <td>${i + 1}</td>
       <td class="n">${j.n ? escaparHTML(j.n) + " · " : ""}${escaparHTML(j.name)}</td>
       <td><b>${total[j.id]}</b></td></tr>`).join("");
 
-  const tabla = ranking.length
-    ? `<table><tr><th>#</th><th class="n">Jugador</th><th>Goles</th></tr>${filas}</table>
-       <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>`
-    : `<p class="ayuda">Todavía no hay goleadores cargados.</p>`;
+  return `<table><tr><th>#</th><th class="n">Jugador</th><th>Goles</th></tr>${filas}</table>
+    <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>`;
+}
+
+function htmlAsignadosGol() {
+  const { partidos, jugadores } = datosGoleadores();
+  const sel = partidos.find(p => p.clave === partidoGol);
+  if (!sel) return `<p class="ayuda" id="asigGol"></p>`;
+  const cargados = (estado.G && estado.G[partidoGol]) || {};
+  const asignados = jugadores.reduce((s, j) => s + (cargados[j.id] || 0), 0);
+  return `<p class="ayuda" id="asigGol" ${asignados > sel.goles ? 'style="color:#c0392b"' : ""}>Goles asignados: ${asignados} de ${sel.goles}.</p>`;
+}
+
+function htmlGoleadoresEquipo() {
+  const { partidos, jugadores, ranking } = datosGoleadores();
 
   // Panel del técnico: asignar los goles de cada partido
   let editor = "";
@@ -616,10 +634,9 @@ function htmlGoleadoresEquipo() {
     if (!partidos.length) {
       editor = `<p class="ayuda">Cuando cargues resultados de partidos de Gol en Contra vas a poder asignar acá quién hizo cada gol.</p>`;
     } else {
-      const sel = partidos.find(p => p.clave === partidoGol);
       const cargados = (estado.G && estado.G[partidoGol]) || {};
-      const asignados = Object.entries(cargados).filter(([id]) => nombreDe(id)).reduce((s, [, g]) => s + g, 0);
-      editor = `<details ${ranking.length ? "" : "open"} style="margin-top:10px">
+      const abierto = panelGolAbierto === null ? !ranking.length : panelGolAbierto;
+      editor = `<details id="panelGol" ${abierto ? "open" : ""} style="margin-top:10px">
         <summary>Cargar goles por partido</summary>
         <label style="display:grid;gap:2px;margin:8px 0">Partido
           <select id="selGol">${partidos.map(p => `<option value="${p.clave}" ${p.clave === partidoGol ? "selected" : ""}>${escaparHTML(p.etiqueta)} (${p.goles} gol${p.goles === 1 ? "" : "es"})</option>`).join("")}</select>
@@ -628,22 +645,30 @@ function htmlGoleadoresEquipo() {
             <span style="flex:1">${j.n ? escaparHTML(j.n) + " · " : ""}${escaparHTML(j.name)}</span>
             <input type="number" min="0" inputmode="numeric" data-gj="${j.id}" value="${cargados[j.id] || ""}" placeholder="0" style="width:64px" aria-label="Goles de ${escaparHTML(j.name)}">
           </div>`).join("") || '<p class="ayuda">Cargá primero los nombres de los jugadores en el tablero.</p>'}
-        <p class="ayuda" ${asignados > sel.goles ? 'style="color:#c0392b"' : ""}>Goles asignados: ${asignados} de ${sel.goles}.</p>
+        ${htmlAsignadosGol()}
       </details>`;
     }
   }
 
-  return `<div class="card tabla"><h2>Goleadores · Gol en Contra</h2>${tabla}${editor}</div>`;
+  return `<div class="card tabla"><h2>Goleadores · Gol en Contra</h2><div id="rankGol">${htmlRankingGoles()}</div>${editor}</div>`;
 }
 
 // Pestaña "Goleadores"
 function dibujarGoleadores() {
   const cont = $("#tg");
   if (!cont) return;
+  if (saltarRedibujoGoles) { saltarRedibujoGoles = false; return; }
+
+  const y = window.scrollY;
   cont.innerHTML = htmlGoleadoresEquipo();
+  window.scrollTo(0, y);
+
+  const panel = $("#panelGol");
+  if (panel) panel.ontoggle = () => { panelGolAbierto = panel.open; };
 
   const selGol = $("#selGol");
   if (selGol) selGol.onchange = () => { partidoGol = selGol.value; dibujarGoleadores(); };
+
   cont.querySelectorAll("input[data-gj]").forEach(campo => campo.onchange = () => {
     if (!partidoGol) return;
     estado.G = estado.G || {};
@@ -651,7 +676,13 @@ function dibujarGoleadores() {
     const n = parseInt(campo.value, 10);
     if (n > 0) m[campo.dataset.gj] = n; else delete m[campo.dataset.gj];
     if (!Object.keys(m).length) delete estado.G[partidoGol];
+
+    // Se guarda sin redibujar la pestaña (si no, se pierde el foco y la página salta)
+    saltarRedibujoGoles = true;
     guardar();
+    saltarRedibujoGoles = false;
+    $("#rankGol").innerHTML = htmlRankingGoles();
+    $("#asigGol").outerHTML = htmlAsignadosGol();
   });
 }
 
