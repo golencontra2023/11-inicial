@@ -612,7 +612,7 @@ function htmlRankingGoles() {
       <td><b>${total[j.id]}</b></td></tr>`).join("");
 
   return `<table><tr><th>#</th><th class="n">Jugador</th><th>Goles</th></tr>${filas}</table>
-    <p class="ayuda">Goles del equipo: ${golesEquipo} · con goleador asignado: ${golesAsignados}.</p>
+    <p class="ayuda">Goles del equipo: ${golesEquipo}</p>
     <button type="button" id="compartirGoles" style="margin-top:6px">Compartir goleadores</button>`;
 }
 
