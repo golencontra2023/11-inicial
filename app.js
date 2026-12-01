@@ -154,7 +154,7 @@ function cargarLocal() {
 }
 
 async function traerDelServidor() {
-  const escribiendo = document.activeElement && document.activeElement.matches("#tp input, #tc input, #tc select");
+  const escribiendo = document.activeElement && document.activeElement.matches("#tp input, #tc input, #tc select, #tg input, #tg select");
   if (!equipoId || arrastrando || escribiendo) return;
   const { data, error } = await db.from("tableros").select("datos, ts").eq("equipo_id", equipoId).maybeSingle();
   if (error) return mostrarMensaje("Sin conexión: mostrando la última versión guardada.");
@@ -196,6 +196,7 @@ function dibujarPestanaActiva() {
   if (!$("#tv").hidden) dibujarConvocatoria();
   if (!$("#tp").hidden) dibujarFixture();
   if (!$("#tc").hidden) dibujarCopa();
+  if ($("#tg") && !$("#tg").hidden) dibujarGoleadores();
 }
 
 function dibujarCancha() {
@@ -635,6 +636,25 @@ function htmlGoleadoresEquipo() {
   return `<div class="card tabla"><h2>Goleadores · Gol en Contra</h2>${tabla}${editor}</div>`;
 }
 
+// Pestaña "Goleadores"
+function dibujarGoleadores() {
+  const cont = $("#tg");
+  if (!cont) return;
+  cont.innerHTML = htmlGoleadoresEquipo();
+
+  const selGol = $("#selGol");
+  if (selGol) selGol.onchange = () => { partidoGol = selGol.value; dibujarGoleadores(); };
+  cont.querySelectorAll("input[data-gj]").forEach(campo => campo.onchange = () => {
+    if (!partidoGol) return;
+    estado.G = estado.G || {};
+    const m = estado.G[partidoGol] = estado.G[partidoGol] || {};
+    const n = parseInt(campo.value, 10);
+    if (n > 0) m[campo.dataset.gj] = n; else delete m[campo.dataset.gj];
+    if (!Object.keys(m).length) delete estado.G[partidoGol];
+    guardar();
+  });
+}
+
 // Goles por equipo (fase de grupos + copas), de mayor a menor
 function htmlGoleadores() {
   const filas = {};
@@ -656,16 +676,16 @@ function htmlGoleadores() {
   const filasHtml = lista.map((f, i) => `<tr${f.equipo === CONFIG.MI_EQUIPO ? ' style="font-weight:800"' : ""}>
       <td>${i + 1}</td><td class="n">${escaparHTML(nombre(f.equipo))}</td>
       <td>${f.pj}</td><td><b>${f.gf}</b></td><td>${f.gc}</td>
-      <td>${f.pj ? (f.gf / f.pj).toFixed(1) : "–"}</td>
+      <td>${f.gf - f.gc > 0 ? "+" : ""}${f.gf - f.gc}</td>
     </tr>`).join("");
 
   return `<div class="card tabla">
     <h2>Goles por equipo</h2>
     <table>
-      <tr><th>#</th><th class="n">Equipo</th><th>PJ</th><th>GF</th><th>GC</th><th>Prom.</th></tr>
+      <tr><th>#</th><th class="n">Equipo</th><th>PJ</th><th>GF</th><th>GC</th><th>DG</th></tr>
       ${filasHtml}
     </table>
-    <p class="ayuda">GF = goles a favor, GC = goles en contra, Prom. = goles a favor por partido. Incluye fase de grupos y copas; no cuenta los penales.</p>
+    <p class="ayuda">GF = goles a favor, GC = goles en contra, DG = diferencia de gol (GF − GC). Incluye fase de grupos y copas; no cuenta los penales.</p>
   </div>`;
 }
 
@@ -705,7 +725,6 @@ function dibujarFixture() {
       <div class="card tabla"><h2>Posiciones · Zona B</h2>${htmlTabla(1)}</div>
     </div>
     <p class="ayuda">La marca dorada indica los ${CLASIFICAN} primeros de cada zona, que pasan a la Copa de Oro.</p>
-    ${htmlGoleadoresEquipo()}
     ${htmlGoleadores()}
     ${htmlSanciones()}
     ${htmlPublicar()}
@@ -727,19 +746,6 @@ function dibujarFixture() {
       // (Antes se redibujaba acá y se borraba el número recién escrito.)
       return;
     }
-    guardar();
-  });
-
-  // Goleadores: elegir partido y asignar goles (solo técnico)
-  const selGol = $("#selGol");
-  if (selGol) selGol.onchange = () => { partidoGol = selGol.value; dibujarFixture(); };
-  $("#tp").querySelectorAll("input[data-gj]").forEach(campo => campo.onchange = () => {
-    if (!partidoGol) return;
-    estado.G = estado.G || {};
-    const m = estado.G[partidoGol] = estado.G[partidoGol] || {};
-    const n = parseInt(campo.value, 10);
-    if (n > 0) m[campo.dataset.gj] = n; else delete m[campo.dataset.gj];
-    if (!Object.keys(m).length) delete estado.G[partidoGol];
     guardar();
   });
 
@@ -1834,7 +1840,35 @@ $("#tv").onchange = e => {
   }
 };
 
-const PESTANAS = { f: "#tf", v: "#tv", p: "#tp", c: "#tc" };
+// Pestaña "Goleadores": si no está en index.html, se crea acá (botón en el menú + sección)
+(function crearPestanaGoleadores() {
+  const nav = document.querySelector("nav");
+  const ref = $("#tc");
+  if (!nav || !ref) return;
+
+  if (!$("#tg")) {
+    const sec = document.createElement(ref.tagName);
+    sec.id = "tg";
+    sec.className = ref.className;
+    sec.hidden = true;
+    ref.after(sec);
+  }
+  if (!nav.querySelector('button[data-t="g"]')) {
+    const modelo = nav.querySelector('button[data-t="c"]') || nav.querySelector("button");
+    const b = modelo.cloneNode(true);
+    b.dataset.t = "g";
+    b.classList.remove("on");
+    // Reemplaza el texto del botón (y el emoji/ícono si lo tiene)
+    const recorrido = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    const textos = [];
+    while (recorrido.nextNode()) if (recorrido.currentNode.nodeValue.trim()) textos.push(recorrido.currentNode);
+    if (!textos.length) b.textContent = "Goleadores";
+    textos.forEach(t => { t.nodeValue = /[A-Za-zÁ-ú]/.test(t.nodeValue) ? "Goleadores" : "⚽"; });
+    modelo.parentNode.appendChild(b);   // queda al final del menú
+  }
+})();
+
+const PESTANAS = { f: "#tf", v: "#tv", p: "#tp", c: "#tc", g: "#tg" };
 $$("nav button").forEach(boton => boton.onclick = () => {
   $$("nav button").forEach(x => x.classList.toggle("on", x === boton));
   Object.entries(PESTANAS).forEach(([clave, selector]) => $(selector).hidden = clave !== boton.dataset.t);
